@@ -244,4 +244,4 @@ make test             # ローカル単体テスト（GitHub Actions なし）
 
 ## ライセンス
 
-プロジェクトオーナーに確認してください。
+[MIT License](LICENSE)
