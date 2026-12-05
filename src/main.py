@@ -83,7 +83,7 @@ def fetch_captions(mode, dbManager):
 
 
 def generate_summaries(dbManager):
-    """要約生成（SUMMARY_PROVIDER: codex / openai / lmstudio）"""
+    """要約生成（SUMMARY_PROVIDER: codex / grok / openai / lmstudio）"""
     no_summary_record = dbManager.get_none_summary_record()
     if not no_summary_record:
         logger.info("要約が未生成のレコードはありません")

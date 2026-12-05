@@ -5,7 +5,7 @@ import tempfile
 import textwrap
 from pathlib import Path
 
-from openai import OpenAI
+from openai import OpenAI, OpenAIError
 from utils.caption_text import prepare_caption_for_storage
 from utils.logger import get_logger
 
@@ -80,6 +80,40 @@ def _get_summary_via_openai_compatible(caption_txt: str) -> str:
     )
     response = completion.choices[0].message.content
     logger.info(f"要約生成完了 (provider=openai-compatible, model={model}, chars={len(response)})")
+    return response
+
+
+XAI_BASE_URL = "https://api.x.ai/v1"
+DEFAULT_GROK_MODEL = "grok-4.7"
+
+
+def _get_summary_via_grok(caption_txt: str) -> str:
+    """xAI API（OpenAI 互換 Chat Completions）の Grok で要約する。"""
+    api_key = os.getenv("XAI_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("XAI_API_KEY が設定されていません (SUMMARY_PROVIDER=grok)")
+
+    model = os.getenv("GROK_MODEL", "").strip() or DEFAULT_GROK_MODEL
+    timeout = int(os.getenv("GROK_TIMEOUT", "600"))
+    client = OpenAI(base_url=XAI_BASE_URL, api_key=api_key, timeout=timeout)
+
+    logger.info(
+        f"Grok で要約を開始します (model={model}, "
+        f"caption_chars={len(caption_txt)}, timeout={timeout}s)"
+    )
+    try:
+        completion = client.chat.completions.create(
+            model=model,
+            messages=[{"role": "user", "content": _build_prompt(caption_txt)}],
+        )
+    except OpenAIError as e:
+        raise RuntimeError(f"Grok 要約に失敗しました: {e}") from e
+
+    response = (completion.choices[0].message.content or "").strip() if completion.choices else ""
+    if not response:
+        raise RuntimeError("Grok の要約結果が空でした")
+
+    logger.info(f"要約生成完了 (provider=grok, model={model}, chars={len(response)})")
     return response
 
 
@@ -158,10 +192,12 @@ def get_summary(caption_txt: str) -> str:
 
     if provider == "codex":
         return _get_summary_via_codex(caption_txt)
+    if provider == "grok":
+        return _get_summary_via_grok(caption_txt)
     if provider in ("openai", "lmstudio"):
         return _get_summary_via_openai_compatible(caption_txt)
 
     raise ValueError(
         f"未対応の SUMMARY_PROVIDER です: {provider} "
-        "(codex / openai / lmstudio のいずれかを指定してください)"
+        "(codex / grok / openai / lmstudio のいずれかを指定してください)"
     )

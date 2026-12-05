@@ -6,7 +6,7 @@ YouTube 動画の字幕を自動取得し、AI（デフォルト: Codex CLI）�
 
 1. YouTube Data API から動画メタデータを同期
 2. 字幕を取得して PostgreSQL に保存（長文は文字数制限で切り詰め）
-3. ホスト上の Codex CLI（または OpenAI / LM Studio）で要約
+3. ホスト上の Codex CLI（または Grok / OpenAI / LM Studio）で要約
 4. Discord Webhook で投稿（1 実行 1 件）
 
 ## 主要機能
@@ -14,7 +14,7 @@ YouTube 動画の字幕を自動取得し、AI（デフォルト: Codex CLI）�
 - YouTube Data API による動画メタデータ同期
 - `youtube-transcript-api` による字幕取得（言語は `CAPTION_LANGUAGES`）
 - 字幕取得不可フラグ（`caption_unavailable`）
-- 要約プロバイダー切替: `codex` / `openai` / `lmstudio`
+- 要約プロバイダー切替: `codex` / `grok` / `openai` / `lmstudio`
 - Discord Webhook 分割送信とレート制限対策
 
 ## システム要件
@@ -24,7 +24,7 @@ YouTube 動画の字幕を自動取得し、AI（デフォルト: Codex CLI）�
 - Python 3.12.14（miseでリポジトリ単位に固定）
 - PostgreSQL
 - YouTube Data API v3 キー（`sync` / `all` / `audit` / `id` / チャンネル名自動取得時）
-- **要約用**: ホストにインストール済みの Codex CLI（推奨）または OpenAI / LM Studio
+- **要約用**: ホストにインストール済みの Codex CLI（推奨）または Grok（xAI API）/ OpenAI / LM Studio
 - Discord Webhook URL
 
 > 開発は MacBook、本番定期実行は自宅サーバー上の Codex を想定しています。GPU 付き Windows 上の LM Studio は任意のフォールバックです。
@@ -57,6 +57,12 @@ SUMMARY_PROVIDER=codex
 CODEX_BIN=codex
 CODEX_TIMEOUT=600
 SUMMARIZE_BATCH_LIMIT=3
+
+# Grok（xAI API）を使う場合
+# SUMMARY_PROVIDER=grok
+# XAI_API_KEY=your_xai_api_key
+# GROK_MODEL=grok-4.7   # 任意（既定: grok-4.7）
+# GROK_TIMEOUT=600      # 任意（既定: 600）
 
 WEBHOOK_URL=your_discord_webhook_url
 SUMMARY_TEXT_CHANNEL_ID=0
@@ -198,7 +204,7 @@ docker compose --env-file .env -f compose.yml up -d
 | requests | Discord Webhook HTTP 送信 |
 | feedparser | RSS診断用 |
 | google-api-python-client | YouTube Data API |
-| openai | OpenAI / LM Studio 互換 API |
+| openai | OpenAI / Grok（xAI）/ LM Studio 互換 API |
 | psycopg2-binary | PostgreSQL |
 | youtube-transcript-api | 字幕取得 |
 | Codex CLI（外部） | デフォルトの要約エンジン |

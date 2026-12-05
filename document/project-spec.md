@@ -6,7 +6,7 @@
 
 YouTube チャンネルの最新動画を監視し、字幕を取得して AI で要約を生成、Discord Webhook に自動投稿するシステム。cron で定期実行することを前提に設計されている。
 
-要約のデフォルトプロバイダーは **Codex CLI**（自宅サーバーのホストにインストール済みの `codex` を呼び出し）。必要に応じて OpenAI API / LM Studio にも切り替え可能。
+要約のデフォルトプロバイダーは **Codex CLI**（自宅サーバーのホストにインストール済みの `codex` を呼び出し）。必要に応じて Grok（xAI API）/ OpenAI API / LM Studio にも切り替え可能。
 
 ---
 
@@ -40,6 +40,7 @@ cron
 1. `summary IS NULL` かつ `caption IS NOT NULL` のレコードを取得
 2. `SUMMARY_PROVIDER` に応じて要約
    - `codex`（デフォルト）: 一時ファイルに字幕を書き、`codex exec` で要約
+   - `grok`: xAI API（`https://api.x.ai/v1`、OpenAI 互換 Chat Completions）。`XAI_API_KEY` 必須
    - `openai` / `lmstudio`: OpenAI 互換 Chat Completions
 3. 要約を `summary` テーブルへ保存
 
@@ -67,7 +68,7 @@ youtube_summary_bot/
 │   │   ├── fetch_rss_feed.py
 │   │   ├── get_caption.py
 │   │   ├── caption_text.py          # 字幕正規化・文字数制限
-│   │   ├── get_summary.py           # Codex / OpenAI / LM Studio
+│   │   ├── get_summary.py           # Codex / Grok / OpenAI / LM Studio
 │   │   └── logger.py
 │   ├── bot/main.py
 │   └── script/
@@ -93,11 +94,14 @@ youtube_summary_bot/
 |--------|------|
 | `DATABASE_URL` | PostgreSQL 接続文字列 |
 | `YOUTUBE_API_KEY` | YouTube Data API v3（`sync` / `all` / `audit` / `id` / チャンネル名自動取得で必要） |
-| `SUMMARY_PROVIDER` | `codex`（既定）/ `openai` / `lmstudio` |
+| `SUMMARY_PROVIDER` | `codex`（既定）/ `grok` / `openai` / `lmstudio` |
 | `CODEX_BIN` | Codex 実行ファイル（既定: `codex`） |
 | `CODEX_MODEL` | 任意。Codex の `-m` |
 | `CODEX_TIMEOUT` | Codex タイムアウト秒（既定: 600） |
 | `SUMMARIZE_BATCH_LIMIT` | 1 回の summarize 最大件数（既定: 3、0 で無制限） |
+| `XAI_API_KEY` | `SUMMARY_PROVIDER=grok` 用の xAI API キー |
+| `GROK_MODEL` | 任意。Grok のモデル ID（既定: `grok-4.7`） |
+| `GROK_TIMEOUT` | Grok API タイムアウト秒（既定: 600） |
 | `LM_STUDIO_BASE_URL` / `LM_STUDIO_MODEL` | LM Studio 用 |
 | `OPENAI_API_KEY` | `SUMMARY_PROVIDER=openai` 用 |
 | `WEBHOOK_URL` | Discord Webhook URL |
@@ -201,6 +205,7 @@ API 全件監査では、YouTubeにありDBにない未取得候補、DBにあ�
 | `module not found: utils` | `PYTHONPATH` 未設定 | `export PYTHONPATH=src` |
 | `channelテーブルにデータが存在しません` | channel が空 | 手動 INSERT |
 | Codex が見つからない | PATH / `CODEX_BIN` | ホストで `which codex` |
+| `XAI_API_KEY が設定されていません` | `SUMMARY_PROVIDER=grok` でキー未設定 | `.env` に `XAI_API_KEY` を設定 |
 | `caption_unavailable` カラムがない | マイグレーション未適用 | `migrate_2026_09_align_schema.sql` |
 | 字幕取得で繰り返し失敗 | 字幕なし | `caption_unavailable` を確認 |
 | Discord に出ない | 未要約 / 送信失敗 / 送信済み | `summary` と `summary_send_flag` を確認 |
