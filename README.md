@@ -14,7 +14,7 @@ YouTube 動画の字幕を自動取得し、AI（デフォルト: Codex CLI）�
 - YouTube Data API による動画メタデータ同期
 - `youtube-transcript-api` による字幕取得（言語は `CAPTION_LANGUAGES`）
 - 字幕取得不可フラグ（`caption_unavailable`）
-- 要約プロバイダー切替: `codex` / `grok` / `openai` / `lmstudio`
+- 要約プロバイダー切替: `codex` / `grok` / `openai` / `deftrouter` / `lmstudio`
 - Discord Webhook 分割送信とレート制限対策
 
 ## システム要件
@@ -63,6 +63,11 @@ SUMMARIZE_BATCH_LIMIT=3
 # XAI_API_KEY=your_xai_api_key
 # GROK_MODEL=grok-4.7   # 任意（既定: grok-4.7）
 # GROK_TIMEOUT=600      # 任意（既定: 600）
+
+# 字幕を送る先は選択したサービスだけです。下記は任意の設定です。
+# SUMMARY_PROVIDER=deftrouter
+# DEFTROUTER_API_KEY=
+# DEFTROUTER_MODEL=openai-gpt-5-4-mini
 
 WEBHOOK_URL=your_discord_webhook_url
 SUMMARY_TEXT_CHANNEL_ID=0
@@ -204,7 +209,7 @@ docker compose --env-file .env -f compose.yml up -d
 | requests | Discord Webhook HTTP 送信 |
 | feedparser | RSS診断用 |
 | google-api-python-client | YouTube Data API |
-| openai | OpenAI / Grok（xAI）/ LM Studio 互換 API |
+| openai | OpenAI / Grok（xAI）/ Deftrouter / LM Studio 互換 API |
 | psycopg2-binary | PostgreSQL |
 | youtube-transcript-api | 字幕取得 |
 | Codex CLI（外部） | デフォルトの要約エンジン |

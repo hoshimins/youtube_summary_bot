@@ -41,7 +41,9 @@ cron
 2. `SUMMARY_PROVIDER` に応じて要約
    - `codex`（デフォルト）: 一時ファイルに字幕を書き、`codex exec` で要約
    - `grok`: xAI API（`https://api.x.ai/v1`、OpenAI 互換 Chat Completions）。`XAI_API_KEY` 必須
-   - `openai` / `lmstudio`: OpenAI 互換 Chat Completions
+   - `openai` / `deftrouter` / `lmstudio`: OpenAI 互換 Chat Completions
+   - OpenAI と Deftrouter は HTTP 429 の場合のみ、初回を含めて最大 3 回。OpenAI は `gpt-4o` から `gpt-4o-mini`、Deftrouter は `openai-gpt-5-4-mini` から `openai-gpt-5-4-nano` に切り替える。他社への転送はしない。
+   - `Retry-After` がないときは 1 秒、2 秒の順に待機。60 秒を超える指定や秒数以外の値、利用枠不足、タイムアウトではその場で再送しない。失敗した動画は未要約のまま次のバッチの対象になる。
 3. 要約を `summary` テーブルへ保存
 
 ### データフロー（bot/main.py）
@@ -94,7 +96,7 @@ youtube_summary_bot/
 |--------|------|
 | `DATABASE_URL` | PostgreSQL 接続文字列 |
 | `YOUTUBE_API_KEY` | YouTube Data API v3（`sync` / `all` / `audit` / `id` / チャンネル名自動取得で必要） |
-| `SUMMARY_PROVIDER` | `codex`（既定）/ `grok` / `openai` / `lmstudio` |
+| `SUMMARY_PROVIDER` | `codex`（既定）/ `grok` / `openai` / `deftrouter` / `lmstudio` |
 | `CODEX_BIN` | Codex 実行ファイル（既定: `codex`） |
 | `CODEX_MODEL` | 任意。Codex の `-m` |
 | `CODEX_TIMEOUT` | Codex タイムアウト秒（既定: 600） |
@@ -103,6 +105,9 @@ youtube_summary_bot/
 | `GROK_MODEL` | 任意。Grok のモデル ID（既定: `grok-4.7`） |
 | `GROK_TIMEOUT` | Grok API タイムアウト秒（既定: 600） |
 | `LM_STUDIO_BASE_URL` / `LM_STUDIO_MODEL` | LM Studio 用 |
+| `DEFTROUTER_API_KEY` | `SUMMARY_PROVIDER=deftrouter` 専用。OpenAI のキーは使わない |
+| `DEFTROUTER_MODEL` | 既定は `openai-gpt-5-4-mini`。別のモデルを指定した場合、再試行も同じモデルを使用 |
+| `SUMMARY_TIMEOUT` | OpenAI と Deftrouter の 1 リクエストのタイムアウト秒数（既定 600） |
 | `OPENAI_API_KEY` | `SUMMARY_PROVIDER=openai` 用 |
 | `WEBHOOK_URL` | Discord Webhook URL |
 | `SUMMARY_TEXT_CHANNEL_ID` | 現状 Webhook では未使用 |

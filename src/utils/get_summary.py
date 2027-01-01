@@ -3,9 +3,10 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+import time
 from pathlib import Path
 
-from openai import OpenAI, OpenAIError
+from openai import APITimeoutError, DefaultHttpxClient, OpenAI, OpenAIError, RateLimitError
 from utils.caption_text import prepare_caption_for_storage
 from utils.logger import get_logger
 
@@ -34,21 +35,36 @@ _SUMMARY_FORMAT = textwrap.dedent("""\
 """)
 
 
-def _build_openai_client():
-    """SUMMARY_PROVIDER=openai|lmstudio 向けのクライアントとモデル名を返す"""
-    provider = os.getenv("SUMMARY_PROVIDER", "codex")
-
+def _build_openai_client(provider: str):
+    """クライアント、最初のモデル、同一サービス内の代替モデルを返す。"""
     if provider == "lmstudio":
         client = OpenAI(
             base_url=os.getenv("LM_STUDIO_BASE_URL", "http://localhost:1234/v1"),
             api_key="lm-studio",
         )
-        model = os.getenv("LM_STUDIO_MODEL", "local-model")
-    else:
-        client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-        model = "gpt-4o"
+        return client, os.getenv("LM_STUDIO_MODEL", "local-model"), None
 
-    return client, model
+    timeout = int(os.getenv("SUMMARY_TIMEOUT", "600"))
+    if timeout <= 0:
+        raise ValueError("SUMMARY_TIMEOUT は正の整数で指定してください")
+    # SDK 内の再試行と二重に数えない。タイムアウトした有料リクエストも再送しない。
+    if provider == "deftrouter":
+        key = os.getenv("DEFTROUTER_API_KEY", "").strip()
+        if not key:
+            raise RuntimeError("DEFTROUTER_API_KEY が設定されていません")
+        client = OpenAI(
+            api_key=key,
+            base_url="https://api.deftrouter.com/v1",
+            timeout=timeout,
+            max_retries=0,
+            http_client=DefaultHttpxClient(follow_redirects=False),
+        )
+        model = os.getenv("DEFTROUTER_MODEL", "").strip() or "openai-gpt-5-4-mini"
+        fallback = "openai-gpt-5-4-nano" if model == "openai-gpt-5-4-mini" else model
+        return client, model, fallback
+
+    client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"), timeout=timeout, max_retries=0)
+    return client, "gpt-4o", "gpt-4o-mini"
 
 
 def _build_prompt(caption_txt: str, caption_file_hint: str | None = None) -> str:
@@ -72,15 +88,45 @@ def _build_prompt(caption_txt: str, caption_file_hint: str | None = None) -> str
     """)
 
 
-def _get_summary_via_openai_compatible(caption_txt: str) -> str:
-    client, model = _build_openai_client()
-    completion = client.chat.completions.create(
-        model=model,
-        messages=[{"role": "user", "content": _build_prompt(caption_txt)}],
-    )
-    response = completion.choices[0].message.content
-    logger.info(f"要約生成完了 (provider=openai-compatible, model={model}, chars={len(response)})")
-    return response
+def _get_summary_via_openai_compatible(caption_txt: str, provider: str) -> str:
+    client, model, fallback = _build_openai_client(provider)
+    messages = [{"role": "user", "content": _build_prompt(caption_txt)}]
+    with client:
+        for attempt in range(1, 4):
+            try:
+                completion = client.chat.completions.create(model=model, messages=messages)
+            except RateLimitError as exc:
+                # 長い待ち時間や解釈できない指示は次回のバッチに委ねる。
+                delay = exc.response.headers.get("retry-after", str(2 ** (attempt - 1)))
+                try:
+                    seconds = float(delay)
+                except ValueError:
+                    seconds = None
+                if (not fallback or attempt == 3 or exc.code == "insufficient_quota"
+                        or seconds is None or not 0 <= seconds <= 60):
+                    raise RuntimeError(
+                        f"要約のレート制限 (HTTP 429, provider={provider}, attempts={attempt})"
+                    ) from None
+                logger.warning(
+                    f"HTTP 429: {seconds} 秒後に再試行します "
+                    f"(provider={provider}, attempt={attempt + 1}, model={fallback})"
+                )
+                time.sleep(seconds)
+                model = fallback
+                continue
+            except APITimeoutError:
+                raise RuntimeError(f"要約がタイムアウトしました (provider={provider})") from None
+            except OpenAIError as exc:
+                # 呼び出し元が通知にも使うため、レスポンス本文や字幕を含めない。
+                status = getattr(exc, "status_code", None)
+                reason = f"HTTP {status}" if status else type(exc).__name__
+                raise RuntimeError(f"要約生成失敗 (provider={provider}, {reason})") from None
+
+            response = completion.choices[0].message.content if completion.choices else None
+            if not response or not response.strip():
+                raise RuntimeError(f"要約結果が空でした (provider={provider})")
+            logger.info(f"要約生成完了 (provider={provider}, model={model}, chars={len(response)})")
+            return response
 
 
 XAI_BASE_URL = "https://api.x.ai/v1"
@@ -194,10 +240,10 @@ def get_summary(caption_txt: str) -> str:
         return _get_summary_via_codex(caption_txt)
     if provider == "grok":
         return _get_summary_via_grok(caption_txt)
-    if provider in ("openai", "lmstudio"):
-        return _get_summary_via_openai_compatible(caption_txt)
+    if provider in ("openai", "deftrouter", "lmstudio"):
+        return _get_summary_via_openai_compatible(caption_txt, provider)
 
     raise ValueError(
         f"未対応の SUMMARY_PROVIDER です: {provider} "
-        "(codex / grok / openai / lmstudio のいずれかを指定してください)"
+        "(codex / grok / openai / deftrouter / lmstudio のいずれかを指定してください)"
     )
