@@ -30,6 +30,74 @@ def _completion_body(content):
     }
 
 
+class SummaryRetryTests(unittest.TestCase):
+    def setUp(self):
+        self.requests = []
+        self.env = {"SUMMARY_PROVIDER": "openai", "OPENAI_API_KEY": "test-openai"}
+
+    def run_summary(self, *responses, wait="2", code=None):
+        def send(request, **kwargs):
+            self.requests.append(request)
+            result = responses[len(self.requests) - 1]
+            if result == "timeout":
+                raise httpx.ReadTimeout("private response", request=request)
+            if result == 200:
+                return httpx.Response(200, json=_completion_body("要約結果"), request=request)
+            return httpx.Response(result, request=request, headers={"retry-after": wait},
+                                  json={"error": {"message": "private response", "code": code}})
+
+        with patch.dict(os.environ, self.env, clear=True), patch.object(
+            httpx.Client, "send", side_effect=send
+        ), patch("time.sleep") as sleep:
+            self.sleep = sleep
+            return get_summary.get_summary("字幕テキスト")
+
+    def models(self):
+        return [json.loads(r.content)["model"] for r in self.requests]
+
+    def test_rate_limit_uses_smaller_model_and_respects_retry_after(self):
+        self.assertEqual(self.run_summary(429, 200), "要約結果")
+        self.assertEqual(self.models(), ["gpt-4o", "gpt-4o-mini"])
+        self.sleep.assert_called_once_with(2)
+        self.assertTrue(all(r.url.host == "api.openai.com" for r in self.requests))
+
+    def test_rate_limit_budget_includes_sdk_and_fallback(self):
+        with self.assertRaisesRegex(RuntimeError, "429"):
+            self.run_summary(429, 429, 429)
+        self.assertEqual(self.models(), ["gpt-4o", "gpt-4o-mini", "gpt-4o-mini"])
+        self.assertEqual(self.sleep.call_count, 2)
+
+    def test_timeout_does_not_repeat_an_ambiguous_request(self):
+        with self.assertRaisesRegex(RuntimeError, "タイムアウト"):
+            self.run_summary("timeout", "timeout", "timeout")
+        self.assertEqual(len(self.requests), 1)
+        self.sleep.assert_not_called()
+
+    def test_auth_error_is_safe_for_notifications(self):
+        with self.assertRaisesRegex(RuntimeError, "401") as error:
+            self.run_summary(401)
+        self.assertNotIn("private response", str(error.exception))
+        self.assertEqual(len(self.requests), 1)
+
+    def test_long_wait_is_deferred(self):
+        with self.assertRaisesRegex(RuntimeError, "429"):
+            self.run_summary(429, wait="120")
+        self.assertEqual(len(self.requests), 1)
+        self.sleep.assert_not_called()
+
+    def test_exhausted_quota_is_not_transient(self):
+        with self.assertRaisesRegex(RuntimeError, "429"):
+            self.run_summary(429, code="insufficient_quota")
+        self.assertEqual(len(self.requests), 1)
+        self.sleep.assert_not_called()
+
+    def test_lmstudio_stays_local(self):
+        self.env.update(SUMMARY_PROVIDER="LMStudio", LM_STUDIO_MODEL="custom")
+        self.assertEqual(self.run_summary(200), "要約結果")
+        self.assertEqual(self.requests[0].url.host, "localhost")
+        self.assertEqual(self.models(), ["custom"])
+
+
 class GrokProviderTests(unittest.TestCase):
     """xAI API への HTTP 通信を httpx.MockTransport で差し替えて検証する"""
 
