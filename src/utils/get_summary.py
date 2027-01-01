@@ -6,7 +6,7 @@ import textwrap
 import time
 from pathlib import Path
 
-from openai import APITimeoutError, OpenAI, OpenAIError, RateLimitError
+from openai import APITimeoutError, DefaultHttpxClient, OpenAI, OpenAIError, RateLimitError
 from utils.caption_text import prepare_caption_for_storage
 from utils.logger import get_logger
 
@@ -48,6 +48,21 @@ def _build_openai_client(provider: str):
     if timeout <= 0:
         raise ValueError("SUMMARY_TIMEOUT は正の整数で指定してください")
     # SDK 内の再試行と二重に数えない。タイムアウトした有料リクエストも再送しない。
+    if provider == "deftrouter":
+        key = os.getenv("DEFTROUTER_API_KEY", "").strip()
+        if not key:
+            raise RuntimeError("DEFTROUTER_API_KEY が設定されていません")
+        client = OpenAI(
+            api_key=key,
+            base_url="https://api.deftrouter.com/v1",
+            timeout=timeout,
+            max_retries=0,
+            http_client=DefaultHttpxClient(follow_redirects=False),
+        )
+        model = os.getenv("DEFTROUTER_MODEL", "").strip() or "openai-gpt-5-4-mini"
+        fallback = "openai-gpt-5-4-nano" if model == "openai-gpt-5-4-mini" else model
+        return client, model, fallback
+
     client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"), timeout=timeout, max_retries=0)
     return client, "gpt-4o", "gpt-4o-mini"
 
@@ -225,10 +240,10 @@ def get_summary(caption_txt: str) -> str:
         return _get_summary_via_codex(caption_txt)
     if provider == "grok":
         return _get_summary_via_grok(caption_txt)
-    if provider in ("openai", "lmstudio"):
+    if provider in ("openai", "deftrouter", "lmstudio"):
         return _get_summary_via_openai_compatible(caption_txt, provider)
 
     raise ValueError(
         f"未対応の SUMMARY_PROVIDER です: {provider} "
-        "(codex / grok / openai / lmstudio のいずれかを指定してください)"
+        "(codex / grok / openai / deftrouter / lmstudio のいずれかを指定してください)"
     )

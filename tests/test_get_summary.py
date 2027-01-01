@@ -97,6 +97,28 @@ class SummaryRetryTests(unittest.TestCase):
         self.assertEqual(self.requests[0].url.host, "localhost")
         self.assertEqual(self.models(), ["custom"])
 
+    def test_deftrouter_keeps_both_attempts_on_its_own_endpoint(self):
+        self.env.update(SUMMARY_PROVIDER="deftrouter", DEFTROUTER_API_KEY="other")
+        self.assertEqual(self.run_summary(429, 200), "要約結果")
+        self.assertEqual(self.models(), ["openai-gpt-5-4-mini", "openai-gpt-5-4-nano"])
+        for request in self.requests:
+            self.assertEqual(str(request.url), "https://api.deftrouter.com/v1/chat/completions")
+            self.assertEqual(request.headers["authorization"], "Bearer other")
+            self.assertIn("字幕テキスト", json.loads(request.content)["messages"][0]["content"])
+
+    def test_deftrouter_requires_separate_key(self):
+        self.env["SUMMARY_PROVIDER"] = "deftrouter"
+        with self.assertRaisesRegex(RuntimeError, "DEFTROUTER_API_KEY"):
+            self.run_summary(200)
+        self.assertFalse(self.requests)
+
+    def test_custom_model_does_not_silently_switch(self):
+        self.env.update(SUMMARY_PROVIDER="deftrouter", DEFTROUTER_API_KEY="other",
+                        DEFTROUTER_MODEL="custom")
+        with self.assertRaisesRegex(RuntimeError, "429"):
+            self.run_summary(429, 429, 429)
+        self.assertEqual(self.models(), ["custom"] * 3)
+
 
 class GrokProviderTests(unittest.TestCase):
     """xAI API への HTTP 通信を httpx.MockTransport で差し替えて検証する"""
